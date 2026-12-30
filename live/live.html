@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Camera health: live map</title><style>:root{color-scheme:light;--bg:#f6f6f4;--card:#fff;--ink:#191919;--ink2:#5c5c5c;--line:#dcdcd8;--land:#ecece8;--good:#0aac23;--warn:#fbb315;--serious:#f18a59;--bad:#dc3c3d;--quiet:#a3a3a0}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111;--card:#191919;--ink:#efefef;--ink2:#a6a6a6;--line:#333;--land:#262626;--quiet:#6f6f6f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:14px 20px;background:var(--card);border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:0 0 8px}nav a{color:var(--ink2);margin-right:12px}nav a[aria-current]{color:var(--ink);font-weight:600;text-decoration:none}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;padding:16px 20px;align-items:start}@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px}.side{display:grid;gap:16px}
+svg{display:block;width:100%;height:auto}.land{fill:var(--land);stroke:var(--card);stroke-width:1.2}
+.cam{cursor:pointer}.cam .m{stroke:var(--card);stroke-width:1.5}.cam:focus{outline:none}.cam:focus .hit,.cam.sel .hit{stroke:var(--ink);stroke-width:2}.hit{fill:transparent}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0 0 10px;font-size:14px}.legend span,.row{display:inline-flex;align-items:center;gap:6px}.legend svg,.k{width:16px;height:16px;flex:none}
+.s-offline{fill:var(--bad)}.s-silent{fill:var(--serious)}.s-spike{fill:var(--warn)}.s-normal{fill:var(--good)}.s-new,.s-toofew{fill:var(--quiet)}
+button,select{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}button.go{background:#1b64be;border-color:#1b64be;color:#fff}button:disabled{opacity:.5;cursor:default}
+ul{list-style:none;margin:0;padding:0}li{padding:7px 0;border-top:1px solid var(--line)}li:first-child{border:0}small,.dim{color:var(--ink2)}.big{font-size:30px;font-weight:600;font-variant-numeric:tabular-nums}
+#tip{position:fixed;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:13px;max-width:280px;box-shadow:0 2px 10px #0003;display:none;z-index:9}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:5px 8px;border-top:1px solid var(--line)}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+summary{cursor:pointer;font-weight:600}.tabwrap{max-height:420px;overflow:auto;margin-top:10px}.full{grid-column:1/-1}
+
+#rec{background:var(--ink);color:var(--card);padding:3px 10px;border-radius:4px;font-weight:600}.chips button{padding:4px 8px;margin:4px 6px 0 0;font-size:13px}</style></head><body>
+<header><h1>Camera health</h1><button class="go" id="go">Start the replay</button><span id="rec" hidden>Recorded run</span><span id="msg" class="dim" role="status"></span></header>
+<main><section class="card"><div class="legend" id="leg"></div><svg id="map" role="group" aria-label="Map of cameras in New Orleans"></svg><p class="chips" id="nop"></p>
+<p class="dim">New Orleans, Friday 1 March 2019, replayed 144 times faster. The tickets are real. The heartbeats are simulated by us.</p></section>
+<div class="side"><section class="card"><div class="big" id="clock">00:00</div><div class="dim" id="sent">Not started</div></section>
+<section class="card" id="pick"><h2>Pick a camera</h2><p class="dim">Click one on the map, then stop its heartbeat.</p></section>
+<section class="card"><h2>What to check now</h2><ul id="al"></ul></section></div>
+<details class="card full"><summary>Show as a table</summary><div class="tabwrap"><table><thead><tr><th>Camera<th>Place<th>Neighbourhood<th>Status<th class="n">Last hour<th class="n">Usual</tr></thead><tbody id="tb"></tbody></table></div></details></main><div id="tip"></div>
+<script>/*DATA*/</script><script>const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ORDER=['offline','silent','spike','normal','too few','new'];
+// Each status has its own shape as well as its own colour
+const SHAPE={offline:'M-6-3L-3-6 0-3 3-6 6-3 3 0 6 3 3 6 0 3-3 6-6 3-3 0z',silent:'M0-7.5L7.5 0 0 7.5-7.5 0z',spike:'M0-7L7 6H-7z',normal:'M5 0A5 5 0 1 1-5 0 5 5 0 1 1 5 0z','too few':'M3.5 0A3.5 3.5 0 1 1-3.5 0 3.5 3.5 0 1 1 3.5 0z',new:'M-3-3H3V3H-3z'};
+const mark=s=>`<path class="m s-${s.replace(' ','')}" d="${SHAPE[s]}"/>`,key=s=>`<svg class="k" viewBox="-8 -8 16 16" aria-hidden="true">${mark(s)}</svg>`;
+const nice=n=>Number(n).toLocaleString('en',{maximumFractionDigits:1});
+function draw(svg,cams,shapes,W=900){
+  const pts=cams.filter(c=>c.lat!=null);if(!pts.length){svg.innerHTML='';return}
+  const k=Math.cos(pts[0].lat*Math.PI/180),xs=pts.map(c=>c.lon*k),ys=pts.map(c=>-c.lat);
+  let x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const pad=.06*Math.max(x1-x0,y1-y0)+.002;x0-=pad;x1+=pad;y0-=pad;y1+=pad;
+  const z=Math.min(W/(x1-x0),700/(y1-y0)),ox=(W-z*(x1-x0))/2,H=z*(y1-y0),P=(lon,lat)=>[(lon*k-x0)*z+ox,(-lat-y0)*z];
+  svg.setAttribute('viewBox',`0 0 ${W} ${H.toFixed(0)}`);
+  const placed=[];
+  svg.innerHTML=shapes.map(s=>`<path class="land" d="${s.rings.map(r=>'M'+r.map(p=>P(...p).map(v=>v.toFixed(1)).join(' ')).join('L')+'z').join('')}"/>`).join('')+
+    pts.map(c=>{let [x,y]=P(c.lon,c.lat);for(let i=0;i<12&&placed.some(q=>Math.hypot(q[0]-x,q[1]-y)<11);i++){const a=i*2.4;const [bx,by]=P(c.lon,c.lat);x=bx+(9+i)*Math.cos(a);y=by+(9+i)*Math.sin(a)}placed.push([x,y]);
+      return `<g class="cam" data-id="${esc(c.id)}" tabindex="0" role="button" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><circle class="hit" r="11"/><g class="g"></g></g>`}).join('');
+}
+function tips(svg,text){const t=$('tip'),show=(e,g)=>{t.innerHTML=text(g.dataset.id);t.style.display='block';const r=g.getBoundingClientRect();t.style.left=Math.min(innerWidth-300,r.right+8)+'px';t.style.top=Math.min(innerHeight-120,r.top)+'px'};
+  for(const n of['mouseover','focusin'])svg.addEventListener(n,e=>{const g=e.target.closest('.cam');if(g)show(e,g)});
+  for(const n of['mouseout','focusout'])svg.addEventListener(n,()=>t.style.display='none')}
+
+const R=typeof REC==='undefined'?null:REC;let cams=[],byId={},st={cams:{},unplugged:[],caught:{},clock:0},sel=null,rt0=null,ri=0;
+// Redraw only when something changed, so a click is never lost
+const drawn={},put=(i,h)=>{if(drawn[i]!==h)$(i).innerHTML=drawn[i]=h};
+const S=i=>st.cams[i]?.[0]||'new',hhmm=m=>String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(Math.floor(m%60)).padStart(2,'0');
+const JUDGED=['silent','spike','normal','offline'];
+function areas(){const g={};cams.forEach(c=>{if(c.area&&JUDGED.includes(S(c.id)))(g[c.area]??=[]).push(c)});return Object.entries(g).map(([name,l])=>({name,l,q:l.filter(c=>['silent','offline'].includes(S(c.id)))})).filter(a=>a.l.length>=3&&2*a.q.length>=a.l.length)}
+function render(){const n={};cams.forEach(c=>n[S(c.id)]=(n[S(c.id)]||0)+1);$('leg').innerHTML=ORDER.map(s=>`<span>${key(s)}${s} <b>${st.started?n[s]||0:0}</b></span>`).join('');
+ document.querySelectorAll('.cam').forEach(g=>{const s=S(g.dataset.id);if(g.dataset.s!==s){g.dataset.s=s;g.querySelector('.g').innerHTML=mark(s)}g.classList.toggle('sel',g.dataset.id===sel)});
+ $('clock').textContent=st.clock>=1440?'24:00':hhmm(st.clock);$('sent').textContent=st.started?`${st.tickets.toLocaleString('en')} ticket${st.tickets===1?'':'s'}${st.done?'. The day is over.':' so far'}`:'Not started';
+ $('go').disabled=!!st.started&&!R;$('go').textContent=R?(st.started?'Play again':'Play the recording'):st.done?'Finished':st.started?'Replaying':'Start the replay';
+ const A=areas(),held=new Set(A.flatMap(a=>a.q.map(c=>c.id))),one=s=>cams.filter(c=>S(c.id)===s&&!held.has(c.id));
+ const li=(s,c)=>`<li><span class="row">${key(s)}<b>${esc(c.name)}</b></span><br><small>${s==='offline'?'offline: no signal for 3 minutes'+(st.caught[c.id]?`. Caught ${st.caught[c.id]} seconds after we pulled the plug`:''):`${s}: ${st.cams[c.id][1]} in the last hour, usually ${nice(st.cams[c.id][2])}`}</small></li>`;
+ put('al',!st.started?'<li>Nothing yet.</li>':(A.map(a=>`<li><b>Area quiet: ${esc(a.name)}</b><br><small>${a.q.length} of ${a.l.length} cameras quiet. One alert, not ${a.q.length}.</small></li>`).join('')+one('offline').map(c=>li('offline',c)).join('')+one('silent').map(c=>li('silent',c)).join('')+one('spike').slice(0,6).map(c=>li('spike',c)).join('')+(one('spike').length>6?`<li class="dim">and ${one('spike').length-6} more spikes</li>`:'')||'<li>Every camera is reporting.</li>'));
+ if(sel){const c=byId[sel],off=st.unplugged.includes(sel),v=st.cams[sel];put('pick',`<h2>${esc(c.name)}</h2><p><span class="row">${key(S(sel))}${S(sel)}</span>${v?`<br><small>${v[1]} in the last hour, usually ${nice(v[2])}</small>`:''}${st.caught[sel]?`<br><b>Caught in ${st.caught[sel]} seconds</b>`:off?'<br>Heartbeat stopped. Waiting for Flink to notice…':''}</p>`+(R?'':`<button id="pl" ${st.started&&!st.done?'':'disabled'}>${off?'Plug it back in':'Stop its heartbeat'}</button>`));if($('pl'))$('pl').onclick=()=>post('/api/live/plug',{camera:sel,on:off})}
+ if($('tb').closest('details').open)$('tb').innerHTML=cams.map(c=>`<tr><td>${esc(c.id)}<td>${esc(c.name)}<td>${esc(c.area)}<td>${S(c.id)}<td class="n">${st.cams[c.id]?.[1]??''}<td class="n">${st.cams[c.id]?nice(st.cams[c.id][2]):''}</tr>`).join('')}
+async function post(u,b){try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});st=await r.json();render()}catch{$('msg').textContent='Lost the connection. Run start.sh again.'}}
+function setup(d){cams=d.cams;cams.forEach(c=>byId[c.id]=c);draw($('map'),cams,d.shapes);const no=cams.filter(c=>c.lat==null);
+ $('nop').innerHTML=no.length?`<span class="dim">No known place: </span>`+no.map(c=>`<button data-c="${esc(c.id)}">${esc(c.name)}</button>`).join(''):'';
+ const pick=e=>{const g=e.target.closest('.cam,[data-c]');if(g){sel=g.dataset.id||g.dataset.c;render()}};$('map').onclick=pick;$('nop').onclick=pick;$('map').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(e)}};
+ tips($('map'),i=>`<b>${esc(byId[i].name)}</b><br>${S(i)}${st.cams[i]?`: ${st.cams[i][1]} in the last hour, usually ${nice(st.cams[i][2])}`:''}<br><span class="dim">${esc(byId[i].area)}</span>`);render()}
+if(R){$('rec').hidden=false;$('pick').innerHTML='<h2>Watch Canal Street</h2><p class="dim">The recording starts at 08:00. We pull the plug on one camera after about 8 seconds.</p>';$('go').onclick=()=>{st={cams:{},unplugged:[],caught:{},clock:0,started:1,tickets:0};ri=0;rt0=performance.now()-200000};setup(R);
+ setInterval(()=>{if(rt0==null)return;const t=(performance.now()-rt0)/1000;st.clock=Math.min(1440,t*2.4);st.done=st.clock>=1440;st.tickets=R.times.filter(x=>x<=st.clock).length;
+  for(;ri<R.frames.length&&R.frames[ri][0]<=t;ri++){const [,c,a,...r]=R.frames[ri];if(a==='unplugged'){st.unplugged.push(c);sel=c}else if(a==='plugged'){st.unplugged=st.unplugged.filter(x=>x!==c);delete st.caught[c]}else if(a==='caught')st.caught[c]=r[0];else st.cams[c]=[a,...r]}render()},250)}
+else{$('go').onclick=()=>post('/api/live/start');(async()=>{setup(await(await fetch('/api/live/setup')).json());const tick=async()=>{try{st=await(await fetch('/api/live/state',{signal:AbortSignal.timeout(3000)})).json();$('msg').textContent='';render()}catch{$('msg').textContent='Lost the connection. Run start.sh again.'}setTimeout(tick,300)};tick()})()}
+$('tb').closest('details').ontoggle=render;
+</script></body></html>

@@ -1,0 +1,51 @@
+# Camera health
+
+Which traffic cameras went quiet or spiked today, compared with their own usual day? And is it one camera, an area or a whole city?
+
+## What you need
+
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), running, with at least 8 GB of memory
+- About 10 GB of free disk space, and internet for the first start
+- A Bash terminal: macOS, Linux, WSL, or Git Bash on Windows
+
+## Start
+
+In the folder of this repo:
+
+```bash
+bash start.sh
+```
+
+The first start downloads the programs and the data, which takes about 10 to 20 minutes. Later starts take about a minute. When it says `Ready`, open **http://localhost:8096**.
+
+## Use it
+
+1. **Sections 1 to 3:** the data, the pipeline and the map. Choose a day in section 2 to follow it through the four tasks, and a city and a day in section 3.
+2. **Section 4:** press **Proof 1**, then **Proof 2**. Press **Proof 1** again to end on green.
+3. **Section 5:** press **Start the replay**. Click a camera, then **Stop its heartbeat**. It turns red in about 2 seconds.
+
+To set the live map back to 00:00, run `bash start.sh` again and reload the page.
+
+Airflow is at http://localhost:8079.
+
+## Stop
+
+```bash
+bash stop.sh
+```
+
+To delete everything, including the data:
+
+```bash
+docker compose down -v && rm -rf data
+```
+
+## If something goes wrong
+
+- **A port is already in use:** choose others, for example `NOTEBOOK_PORT=9096 MAPS_PORT=9095 AIRFLOW_PORT=9079 bash start.sh`.
+- **A download stops:** run `bash start.sh` again. It continues with the files that are missing.
+- **The live part does not work:** choose **Recorded run** in section 5.
+
+## Data
+
+Public data from the City of Chicago, DataSF, the City of New Orleans, and the ACT Government (Canberra, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). `start.sh` downloads it from their sites. The tickets are real. The heartbeats in the live part are simulated.
