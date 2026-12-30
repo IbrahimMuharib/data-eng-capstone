@@ -201,7 +201,7 @@ def _(ask, mo):
 
 
 @app.cell(hide_code=True)
-def _(PIPE, ask, mo, re, walk_dd):
+def _(PIPE, ask, box, mo, re, walk_dd):
     _d = walk_dd.value
     _t = PIPE.read_text()
     _block = lambda name: re.search(rf'^{name} = """\n(.*?)\n"""', _t, re.S | re.M).group(1).strip()
@@ -219,6 +219,8 @@ def _(PIPE, ask, mo, re, walk_dd):
                    (SELECT run_id FROM dag_run WHERE dag_id = 'capstone_daily' AND (logical_date AT TIME ZONE 'UTC')::date = %s ORDER BY start_date DESC LIMIT 1)""",
                 _d, db="airflow").set_index("task_id").s.to_dict()
     _s = lambda k: f"{_time[k]:.1f} s" if _time.get(k) == _time.get(k) and _time.get(k) is not None else "–"
+    _saved = (f"did not run, so the {_n.saved:,} good rows stayed | –" if _n.bad else
+              f"{_n.clean:,} + {_n.missing:,} cameras that sent nothing = **{_n.saved:,}** | {_s('save_day')}")
     _left = ask(f"""SELECT source, coalesce(camera_id, '(empty)') AS camera_id, address, violation_date::date::text AS day, violations
                     FROM capstone.camera_days_raw WHERE run_day = %s AND ({_keep}) IS NOT TRUE""", _d)
     _status = ask("SELECT status, count(*) AS n FROM capstone.camera_daily WHERE day = %s GROUP BY 1 ORDER BY 2 DESC", _d)
@@ -229,9 +231,10 @@ def _(PIPE, ask, mo, re, walk_dd):
 | **1 copy_day** | `own.camera_days` | `capstone.camera_days_raw` | {_n.source:,} → **{_n.raw:,}** | {_s("copy_day")} |
 | **2 clean_day** | `capstone.camera_days_raw` | `capstone.camera_days_clean` | {_n.raw:,} → **{_n.clean:,}** ({_n.raw - _n.clean:,} left out) | {_s("clean_day")} |
 | **3 check_day** | `capstone.camera_days_clean` | nothing | **{_n.bad:,}** bad rows | {_s("check_day")} |
-| **4 save_day** | clean rows, the last 8 weeks, `own.camera_area` | `capstone.camera_daily` | {_n.clean:,} + {_n.missing:,} cameras that sent nothing = **{_n.saved:,}** | {_s("save_day")} |
+| **4 save_day** | clean rows, the last 8 weeks, `own.camera_area` | `capstone.camera_daily` | {_saved} |
 """),
-        mo.md("**Rows left out by clean_day**") if len(_left) else mo.md("*clean_day left out no rows on this day.*"),
+        box("This day was last run by **Proof 2**, with the cleaning off. Press **Proof 1** in section 4, then reload the page.", "warn") if _n.bad else mo.md(""),
+        mo.md("**Rows with a problem**" if _n.bad else "**Rows left out by clean_day**") if len(_left) else mo.md("*clean_day left out no rows on this day.*"),
         mo.ui.table(_left, selection=None) if len(_left) else mo.md(""),
         mo.md("**Statuses given by save_day:** " + " · ".join(f"{a} **{b}**" for a, b in zip(_status.status, _status.n))),
         mo.md("**The code of each task**"),
