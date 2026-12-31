@@ -23,6 +23,7 @@ def _():
     PIPE = APP / "dags/capstone_daily.py"
     GOOD_KEEP = "camera_id IS NOT NULL AND violations >= 0"
     PROOF_DAY = "2024-08-27"
+    OWNER = "Khalid Alotaibi"  # the name of one person in the group
 
     def ask(sql, *args, db="rides"):
         """Run one query and give back a table."""
@@ -82,16 +83,52 @@ def _():
         return mo.Html("<div style='display:flex;flex-wrap:wrap;gap:10px;align-items:center'>" + "<span>→</span>".join(box.format(t=t, c=look.get(states.get(t), ("#8a8a86", ""))[0],
                                             s=look.get(states.get(t), ("", str(states.get(t))))[1]) for t in order) + "</div>")
 
-    return APP, GOOD_KEEP, PIPE, PROOF_DAY, alt, api, ask, box, fingerprint, json, mo, os, pd, re, run_day, tasks, urllib
+    return APP, GOOD_KEEP, OWNER, PIPE, PROOF_DAY, alt, api, ask, box, fingerprint, json, mo, os, pd, re, run_day, tasks, urllib
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     # Camera health
+    """)
+    return
 
-    **Which traffic cameras went quiet or spiked today, compared with their own usual day?
-    And is it one camera, an area or a whole city?**
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## 1 · The scenario
+
+    Every morning, the manager of a traffic camera team decides which cameras to check first.
+    A dead camera sends no error. It only stops sending rows, so nobody notices.
+    The manager wants to know which cameras went quiet, and if it is one camera, an area or a whole city.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## 2 · The question
+
+    ### Which traffic cameras went quiet or spiked each day, compared with their own usual day?
+
+    **Too wide:** How can cities make their traffic cameras better?
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## 3 · The data we read
+
+    | Table | One row is | Columns we need |
+    |:---|:---|:---|
+    | `own.camera_days` | one camera on one day | `camera_id`, `source`, `city`, `camera_type`, `address`, `violation_date`, `violations` |
+    | `own.camera_area` | one camera | `camera_id`, `area` |
+
+    `own.camera_days` is built from four public sources:
     """)
     return
 
@@ -107,14 +144,6 @@ def _(ask, mo):
             mo.stat(str(_n.c[0]), label="cities"),
         ], justify="start", gap=2),
     ])
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## 1 · Four sources, one table
-    """)
     return
 
 
@@ -150,148 +179,45 @@ def _(APP, ask, mo, re):
 
 
 @app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## 2 · The pipeline, step by step
-    """)
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    def _row(title, steps):
-        _box = ("<div style='flex:1 1 120px;border:1.5px solid {c};border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.35'>"
-                "<b style='font-size:14px'>{t}</b><br>{s}</div>")
-        _boxes = "<div style='align-self:center'>→</div>".join(_box.format(t=t, s=s, c=c) for t, s, c in steps)
-        return f"<div style='margin:14px 0 4px;font-weight:600'>{title}</div><div style='display:flex;flex-wrap:wrap;gap:6px'>{_boxes}</div>"
-
-    _g, _b, _r = "#8a8a86", "#257de0", "#dc3c3d"
-    mo.Html(
-        _row("Once: load and transform", [
-            ("Open files", "Chicago speed, Chicago red light, San Francisco, Canberra", _g),
-            ("4 raw tables", "copied as they are, one table for each file", _g),
-            ("Transform", "one shape for every city, one row per camera per day", _b),
-            ("own.camera_days", "all cameras, all days", _g),
-            ("own.camera_area", "each camera matched to its area on the map", _g),
-        ])
-        + _row("Every day: Airflow runs four tasks", [
-            ("1 copy_day", "takes one day", _b),
-            ("2 clean_day", "keeps the good rows", _b),
-            ("3 check_day", "one bad row stops the run here", _r),
-            ("4 save_day", "gives each camera a status and replaces that day", _b),
-            ("capstone.camera_daily", "the answer: map and alerts read this", _g),
-        ])
-        + _row("Live: the same question, every minute", [
-            ("Tickets + heartbeats", "real tickets, simulated heartbeats", _g),
-            ("Kafka", "keeps the messages, in order for each camera", _b),
-            ("Flink", "looks back over the last hour, and notices 3 silent minutes", _b),
-            ("camera.now.v1", "the latest status of each camera", _g),
-            ("Live map", "red when a camera goes offline", _g),
-        ])
-    )
-    return
-
-
-@app.cell(hide_code=True)
-def _(ask, mo):
-    _days = ask("SELECT DISTINCT day::text AS day FROM capstone.camera_daily ORDER BY 1").day.tolist()
-    walk_dd = mo.ui.dropdown(_days, value="2024-08-27" if "2024-08-27" in _days else _days[0], label="**Follow one day through the four tasks:**")
-    walk_dd
-    return (walk_dd,)
-
-
-@app.cell(hide_code=True)
-def _(PIPE, ask, box, mo, re, walk_dd):
-    _d = walk_dd.value
-    _t = PIPE.read_text()
-    _block = lambda name: re.search(rf'^{name} = """\n(.*?)\n"""', _t, re.S | re.M).group(1).strip()
-    _keep, _bad = _block("KEEP"), _block("BAD")
-    _n = ask(f"""SELECT (SELECT count(*) FROM own.camera_days
-                         WHERE violation_date >= '{_d} 00:00+00' AND violation_date < timestamptz '{_d} 00:00+00' + interval '1 day') AS source,
-                        (SELECT count(*) FROM capstone.camera_days_raw WHERE run_day = %s) AS raw,
-                        (SELECT count(*) FROM capstone.camera_days_clean WHERE run_day = %s) AS clean,
-                        (SELECT count(*) FROM capstone.camera_days_clean WHERE run_day = %s AND ({_bad})) AS bad,
-                        (SELECT count(*) FROM capstone.camera_daily WHERE day = %s) AS saved,
-                        (SELECT count(*) FROM capstone.camera_daily WHERE day = %s AND camera_id NOT IN
-                          (SELECT camera_id FROM capstone.camera_days_clean WHERE run_day = %s AND camera_id IS NOT NULL)) AS missing""",
-             _d, _d, _d, _d, _d, _d).iloc[0]
-    _time = ask("""SELECT task_id, round(duration::numeric, 1) AS s FROM task_instance WHERE dag_id = 'capstone_daily' AND run_id =
-                   (SELECT run_id FROM dag_run WHERE dag_id = 'capstone_daily' AND (logical_date AT TIME ZONE 'UTC')::date = %s ORDER BY start_date DESC LIMIT 1)""",
-                _d, db="airflow").set_index("task_id").s.to_dict()
-    _s = lambda k: f"{_time[k]:.1f} s" if _time.get(k) == _time.get(k) and _time.get(k) is not None else "–"
-    _saved = (f"did not run, so the {_n.saved:,} good rows stayed | –" if _n.bad else
-              f"{_n.clean:,} + {_n.missing:,} cameras that sent nothing = **{_n.saved:,}** | {_s('save_day')}")
-    _left = ask(f"""SELECT source, coalesce(camera_id, '(empty)') AS camera_id, address, violation_date::date::text AS day, violations
-                    FROM capstone.camera_days_raw WHERE run_day = %s AND ({_keep}) IS NOT TRUE""", _d)
-    _status = ask("SELECT status, count(*) AS n FROM capstone.camera_daily WHERE day = %s GROUP BY 1 ORDER BY 2 DESC", _d)
+def _(PROOF_DAY, ask, mo):
+    _r = ask("""SELECT count(*) FILTER (WHERE violation_date = %s::timestamp AT TIME ZONE 'UTC') AS day_rows,
+                       count(*) FILTER (WHERE violation_date = %s::timestamp AT TIME ZONE 'UTC' AND camera_id IS NULL) AS day_bad,
+                       count(*) AS n, count(*) FILTER (WHERE camera_id IS NULL) AS bad FROM own.camera_days""", PROOF_DAY, PROOF_DAY).iloc[0]
+    _card = "<div style='flex:1 1 240px;border-left:5px solid {c};background:{c}1f;border-radius:6px;padding:10px 14px'><b>{t}</b><br>{s}</div>"
     mo.vstack([
         mo.md(f"""
-| Task | Reads | Writes | Rows | Time |
-|:---|:---|:---|:---|:---|
-| **1 copy_day** | `own.camera_days` | `capstone.camera_days_raw` | {_n.source:,} → **{_n.raw:,}** | {_s("copy_day")} |
-| **2 clean_day** | `capstone.camera_days_raw` | `capstone.camera_days_clean` | {_n.raw:,} → **{_n.clean:,}** ({_n.raw - _n.clean:,} left out) | {_s("clean_day")} |
-| **3 check_day** | `capstone.camera_days_clean` | nothing | **{_n.bad:,}** bad rows | {_s("check_day")} |
-| **4 save_day** | clean rows, the last 8 weeks, `own.camera_area` | `capstone.camera_daily` | {_saved} |
+## 4 · The rows we trust
+
+On 27 August 2024, **{_r.day_bad:,}** of the {_r.day_rows:,} rows has no camera ID. In all the data, {_r.bad:,} of {_r.n:,} rows have none.
+We cannot compare a camera with its own past if we don't know which camera it is, so we leave these rows out.
 """),
-        box("This day was last run by **Proof 2**, with the cleaning off. Press **Proof 1** in section 4, then reload the page.", "warn") if _n.bad else mo.md(""),
-        mo.md("**Rows with a problem**" if _n.bad else "**Rows left out by clean_day**") if len(_left) else mo.md("*clean_day left out no rows on this day.*"),
-        mo.ui.table(_left, selection=None) if len(_left) else mo.md(""),
-        mo.md("**Statuses given by save_day:** " + " · ".join(f"{a} **{b}**" for a, b in zip(_status.status, _status.n))),
-        mo.md("**The code of each task**"),
-        mo.accordion({
-            "1 copy_day: take one day, replacing any earlier copy": mo.md(f"""```sql
-DELETE FROM capstone.camera_days_raw WHERE run_day = '{_d}';
-INSERT INTO capstone.camera_days_raw
-SELECT DATE '{_d}', s.* FROM own.camera_days s
-WHERE violation_date >= '{_d} 00:00+00' AND violation_date < timestamptz '{_d} 00:00+00' + interval '1 day';
-```"""),
-            "2 clean_day: keep the rows that match KEEP": mo.md(f"""```sql
-DELETE FROM capstone.camera_days_clean WHERE run_day = '{_d}';
-INSERT INTO capstone.camera_days_clean
-SELECT * FROM capstone.camera_days_raw WHERE run_day = '{_d}' AND ({_keep});
-```"""),
-            "3 check_day: stop if any row matches BAD": mo.md(f"""```sql
-SELECT count(*), count(*) FILTER (WHERE {_bad})
-FROM capstone.camera_days_clean WHERE run_day = '{_d}';
--- no rows, or 1 bad row or more: the run fails, and save_day never starts
-```"""),
-            "4 save_day: replace the day, in one transaction": mo.md(f"""```sql
-BEGIN;
-DELETE FROM capstone.camera_daily WHERE day = '{_d}';
-INSERT INTO capstone.camera_daily SELECT DATE '{_d}' AS day, answer.* FROM ( ... ) AS answer;
-COMMIT;
-```"""),
-            "The answer inside save_day: usual, schedule and status": mo.md(f"```sql\n{_block('ANSWER')}\n```"),
-        }),
+        mo.Html("<div style='display:flex;flex-wrap:wrap;gap:12px'>"
+                + _card.format(c="#0aac23", t="Keep", s="rows with a camera ID and a count of 0 or more")
+                + _card.format(c="#dc3c3d", t="Stop the run if", s="a row with no camera ID, or with a missing or negative count, is still there")
+                + "</div>"),
     ])
     return
 
 
 @app.cell(hide_code=True)
 def _(ask, mo):
-    _runs = ask("""SELECT DISTINCT ON (logical_date) (logical_date AT TIME ZONE 'UTC')::date::text AS day, state
-                   FROM dag_run WHERE dag_id = 'capstone_daily' ORDER BY logical_date, start_date DESC""", db="airflow")
-    _have = ask("SELECT day::text AS day, count(*) AS n FROM capstone.camera_daily GROUP BY 1 ORDER BY 1")
-    _state = dict(zip(_runs.day, _runs.state))
-    _cells = "".join(
-        f"<span title='{d}: {n} cameras' style='display:inline-block;margin:2px;padding:4px 7px;border-radius:4px;color:#fff;"
-        f"background:{'#008a17' if _state.get(d) == 'success' else '#c42f30'}'>{'✓' if _state.get(d) == 'success' else '✗'} {d[8:]}/{d[5:7]}/{d[2:4]}</span>"
-        for d, n in zip(_have.day, _have.n)
-    )
+    _t = ask("""SELECT day::text AS day, address, city, violations, usual, status FROM capstone.camera_daily
+                WHERE day = '2026-05-13' AND camera_id IN ('sf_speed:MTAF037', 'chi_speed:CHI213', 'chi_speed:CHI243') ORDER BY gap DESC""")
     mo.vstack([
-        mo.md(f"**All the days: {len(_have)} days, {_have.n.sum():,} rows.** The last Airflow run of each day:"),
-        mo.Html(f"<div>{_cells}</div>"),
+        mo.md("""
+## 5 · The table we make
+
+`capstone.camera_daily`: one row is **one camera on one day**
+"""),
+        mo.ui.table(_t, selection=None),
+        mo.md("""
+Bryant Street is the one to check: it usually counts 531, and that day it counted 0.
+
+Usual = the middle value of the last 8 same weekdays
+
+**The whole table for one city and one day:**
+"""),
     ])
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## 3 · The answer: what should we check today?
-
-    Usual = the middle value of the last 8 same weekdays
-    """)
     return
 
 
@@ -387,9 +313,166 @@ def _(APP, box, alt, ask, city_dd, day_dd, mo, outlines, pd, places):
 
 
 @app.cell(hide_code=True)
+def _(OWNER, mo):
+    mo.md(f"""
+## 6 · The owner
+
+**{OWNER or "(write the owner's name)"}** fixes the table when a run fails, and must agree before anyone changes its columns.
+""")
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    _box = ("<div style='flex:1 1 130px;border:1.5px solid {c};background:{c}1a;border-radius:6px;padding:10px;text-align:center;font-size:14px;line-height:1.4'>"
+            "{t}<br><code>{k}</code><br><small>part {p}</small></div>")
+    _steps = [
+        ("copy one day of <b>camera_days</b>", "&nbsp;", 3, "#257de0"),
+        ("leave out rows with no camera ID", "KEEP", 4, "#257de0"),
+        ("stop if a bad row is still there", "BAD", 4, "#dc3c3d"),
+        ("save <b>camera_daily</b>", "ANSWER", 5, "#0aac23"),
+        ("a map and a chart for the manager", "&nbsp;", 2, "#257de0"),
+    ]
+    mo.vstack([
+        mo.md("## How the design becomes our pipeline"),
+        mo.Html("<div style='display:flex;flex-wrap:wrap;gap:6px'>" + "<div style='align-self:center'>→</div>".join(
+            _box.format(t=t, k=k, p=p, c=c) for t, k, p, c in _steps) + "</div>"),
+    ])
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    def _row(title, steps):
+        _box = ("<div style='flex:1 1 120px;border:1.5px solid {c};border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.35'>"
+                "<b style='font-size:14px'>{t}</b><br>{s}</div>")
+        _boxes = "<div style='align-self:center'>→</div>".join(_box.format(t=t, s=s, c=c) for t, s, c in steps)
+        return f"<div style='margin:14px 0 4px;font-weight:600'>{title}</div><div style='display:flex;flex-wrap:wrap;gap:6px'>{_boxes}</div>"
+
+    _g, _b, _r = "#8a8a86", "#257de0", "#dc3c3d"
+    mo.vstack([mo.md("**The same pipeline in detail**"), mo.Html(
+        _row("Once: load and transform", [
+            ("Open files", "Chicago speed, Chicago red light, San Francisco, Canberra", _g),
+            ("4 raw tables", "copied as they are, one table for each file", _g),
+            ("Transform", "one shape for every city, one row per camera per day", _b),
+            ("own.camera_days", "all cameras, all days", _g),
+            ("own.camera_area", "each camera matched to its area on the map", _g),
+        ])
+        + _row("Every day: Airflow runs four tasks", [
+            ("1 copy_day", "takes one day", _b),
+            ("2 clean_day", "keeps the good rows", _b),
+            ("3 check_day", "one bad row stops the run here", _r),
+            ("4 save_day", "gives each camera a status and replaces that day", _b),
+            ("capstone.camera_daily", "the answer: map and alerts read this", _g),
+        ])
+        + _row("Live: the same question, every minute", [
+            ("Tickets + heartbeats", "real tickets, simulated heartbeats", _g),
+            ("Kafka", "keeps the messages, in order for each camera", _b),
+            ("Flink", "looks back over the last hour, and notices 3 silent minutes", _b),
+            ("camera.now.v1", "the latest status of each camera", _g),
+            ("Live map", "red when a camera goes offline", _g),
+        ])
+    )])
+    return
+
+
+@app.cell(hide_code=True)
+def _(ask, mo):
+    _days = ask("SELECT DISTINCT day::text AS day FROM capstone.camera_daily ORDER BY 1").day.tolist()
+    walk_dd = mo.ui.dropdown(_days, value="2024-08-27" if "2024-08-27" in _days else _days[0], label="**Follow one day through the four tasks:**")
+    walk_dd
+    return (walk_dd,)
+
+
+@app.cell(hide_code=True)
+def _(PIPE, ask, box, mo, re, walk_dd):
+    _d = walk_dd.value
+    _t = PIPE.read_text()
+    _block = lambda name: re.search(rf'^{name} = """\n(.*?)\n"""', _t, re.S | re.M).group(1).strip()
+    _keep, _bad = _block("KEEP"), _block("BAD")
+    _n = ask(f"""SELECT (SELECT count(*) FROM own.camera_days
+                         WHERE violation_date >= '{_d} 00:00+00' AND violation_date < timestamptz '{_d} 00:00+00' + interval '1 day') AS source,
+                        (SELECT count(*) FROM capstone.camera_days_raw WHERE run_day = %s) AS raw,
+                        (SELECT count(*) FROM capstone.camera_days_clean WHERE run_day = %s) AS clean,
+                        (SELECT count(*) FROM capstone.camera_days_clean WHERE run_day = %s AND ({_bad})) AS bad,
+                        (SELECT count(*) FROM capstone.camera_daily WHERE day = %s) AS saved,
+                        (SELECT count(*) FROM capstone.camera_daily WHERE day = %s AND camera_id NOT IN
+                          (SELECT camera_id FROM capstone.camera_days_clean WHERE run_day = %s AND camera_id IS NOT NULL)) AS missing""",
+             _d, _d, _d, _d, _d, _d).iloc[0]
+    _time = ask("""SELECT task_id, round(duration::numeric, 1) AS s FROM task_instance WHERE dag_id = 'capstone_daily' AND run_id =
+                   (SELECT run_id FROM dag_run WHERE dag_id = 'capstone_daily' AND (logical_date AT TIME ZONE 'UTC')::date = %s ORDER BY start_date DESC LIMIT 1)""",
+                _d, db="airflow").set_index("task_id").s.to_dict()
+    _s = lambda k: f"{_time[k]:.1f} s" if _time.get(k) == _time.get(k) and _time.get(k) is not None else "–"
+    _saved = (f"did not run, so the {_n.saved:,} good rows stayed | –" if _n.bad else
+              f"{_n.clean:,} + {_n.missing:,} cameras that sent nothing = **{_n.saved:,}** | {_s('save_day')}")
+    _left = ask(f"""SELECT source, coalesce(camera_id, '(empty)') AS camera_id, address, violation_date::date::text AS day, violations
+                    FROM capstone.camera_days_raw WHERE run_day = %s AND ({_keep}) IS NOT TRUE""", _d)
+    _status = ask("SELECT status, count(*) AS n FROM capstone.camera_daily WHERE day = %s GROUP BY 1 ORDER BY 2 DESC", _d)
+    mo.vstack([
+        mo.md(f"""
+| Task | Reads | Writes | Rows | Time |
+|:---|:---|:---|:---|:---|
+| **1 copy_day** | `own.camera_days` | `capstone.camera_days_raw` | {_n.source:,} → **{_n.raw:,}** | {_s("copy_day")} |
+| **2 clean_day** | `capstone.camera_days_raw` | `capstone.camera_days_clean` | {_n.raw:,} → **{_n.clean:,}** ({_n.raw - _n.clean:,} left out) | {_s("clean_day")} |
+| **3 check_day** | `capstone.camera_days_clean` | nothing | **{_n.bad:,}** bad rows | {_s("check_day")} |
+| **4 save_day** | clean rows, the last 8 weeks, `own.camera_area` | `capstone.camera_daily` | {_saved} |
+"""),
+        box("This day was last run by **Proof 2**, with the cleaning off. Press **Proof 1** below, then reload the page.", "warn") if _n.bad else mo.md(""),
+        mo.md("**Rows with a problem**" if _n.bad else "**Rows left out by clean_day**") if len(_left) else mo.md("*clean_day left out no rows on this day.*"),
+        mo.ui.table(_left, selection=None) if len(_left) else mo.md(""),
+        mo.md("**Statuses given by save_day:** " + " · ".join(f"{a} **{b}**" for a, b in zip(_status.status, _status.n))),
+        mo.md("**The code of each task**"),
+        mo.accordion({
+            "1 copy_day: take one day, replacing any earlier copy": mo.md(f"""```sql
+DELETE FROM capstone.camera_days_raw WHERE run_day = '{_d}';
+INSERT INTO capstone.camera_days_raw
+SELECT DATE '{_d}', s.* FROM own.camera_days s
+WHERE violation_date >= '{_d} 00:00+00' AND violation_date < timestamptz '{_d} 00:00+00' + interval '1 day';
+```"""),
+            "2 clean_day: keep the rows that match KEEP": mo.md(f"""```sql
+DELETE FROM capstone.camera_days_clean WHERE run_day = '{_d}';
+INSERT INTO capstone.camera_days_clean
+SELECT * FROM capstone.camera_days_raw WHERE run_day = '{_d}' AND ({_keep});
+```"""),
+            "3 check_day: stop if any row matches BAD": mo.md(f"""```sql
+SELECT count(*), count(*) FILTER (WHERE {_bad})
+FROM capstone.camera_days_clean WHERE run_day = '{_d}';
+-- no rows, or 1 bad row or more: the run fails, and save_day never starts
+```"""),
+            "4 save_day: replace the day, in one transaction": mo.md(f"""```sql
+BEGIN;
+DELETE FROM capstone.camera_daily WHERE day = '{_d}';
+INSERT INTO capstone.camera_daily SELECT DATE '{_d}' AS day, answer.* FROM ( ... ) AS answer;
+COMMIT;
+```"""),
+            "The answer inside save_day: usual, schedule and status": mo.md(f"```sql\n{_block('ANSWER')}\n```"),
+        }),
+    ])
+    return
+
+
+@app.cell(hide_code=True)
+def _(ask, mo):
+    _runs = ask("""SELECT DISTINCT ON (logical_date) (logical_date AT TIME ZONE 'UTC')::date::text AS day, state
+                   FROM dag_run WHERE dag_id = 'capstone_daily' ORDER BY logical_date, start_date DESC""", db="airflow")
+    _have = ask("SELECT day::text AS day, count(*) AS n FROM capstone.camera_daily GROUP BY 1 ORDER BY 1")
+    _state = dict(zip(_runs.day, _runs.state))
+    _cells = "".join(
+        f"<span title='{d}: {n} cameras' style='display:inline-block;margin:2px;padding:4px 7px;border-radius:4px;color:#fff;"
+        f"background:{'#008a17' if _state.get(d) == 'success' else '#c42f30'}'>{'✓' if _state.get(d) == 'success' else '✗'} {d[8:]}/{d[5:7]}/{d[2:4]}</span>"
+        for d, n in zip(_have.day, _have.n)
+    )
+    mo.vstack([
+        mo.md(f"**All the days: {len(_have)} days, {_have.n.sum():,} rows.** The last Airflow run of each day:"),
+        mo.Html(f"<div>{_cells}</div>"),
+    ])
+    return
+
+
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 4 · Two proofs that it is reliable
+    ## Two proofs that it is reliable
     """)
     return
 
@@ -466,7 +549,7 @@ def _(GOOD_KEEP, PIPE, PROOF_DAY, box, api, break_btn, fingerprint, mo, re, run_
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 5 · Live: pull the plug on a camera
+    ## Live: pull the plug on a camera
 
     New Orleans, 1 March 2019 · 5,136 real tickets · 74 cameras · simulated heartbeats
     """)
@@ -507,7 +590,7 @@ def _(APP, mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 6 · What we learned
+    ## What we learned
 
     - A long outage can hide itself
     - Silent does not mean broken

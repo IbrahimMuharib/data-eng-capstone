@@ -20,9 +20,12 @@ The first start downloads the programs and the data, which takes about 10 to 20 
 
 ## Use it
 
-1. **Sections 1 to 3:** the data, the pipeline and the map. Choose a day in section 2 to follow it through the four tasks, and a city and a day in section 3.
-2. **Section 4:** press **Proof 1**, then **Proof 2**. Press **Proof 1** again to end on green.
-3. **Section 5:** press **Start the replay**. Click a camera, then **Stop its heartbeat**. It turns red in about 2 seconds.
+1. **Parts 1 to 6:** the design: the scenario, the question, the data, the rows we trust, the table and the owner. In part 5, choose a city and a day for the map.
+2. **How the design becomes our pipeline:** choose a day to follow it through the four tasks.
+3. **Two proofs:** press **Proof 1**, then **Proof 2**. Press **Proof 1** again to end on green.
+4. **Live:** press **Start the replay**. Click a camera, then **Stop its heartbeat**. It turns red in about 2 seconds.
+
+To change the owner's name in part 6, edit `OWNER` near the top of `capstone_demo.py`, then run `docker compose restart notebook` and reload the page.
 
 To set the live map back to 00:00, run `bash start.sh` again and reload the page.
 
@@ -44,7 +47,7 @@ docker compose down -v && rm -rf data
 
 - **A port is already in use:** choose others, for example `NOTEBOOK_PORT=9096 MAPS_PORT=9095 AIRFLOW_PORT=9079 bash start.sh`.
 - **A download stops:** run `bash start.sh` again. It continues with the files that are missing.
-- **The live part does not work:** choose **Recorded run** in section 5.
+- **The live part does not work:** choose **Recorded run** in the live part.
 
 ## Data
 
